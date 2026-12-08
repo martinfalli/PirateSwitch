@@ -46,7 +46,7 @@ enum Notifier {
         }
     }
 
-    private static func post(title: String, body: String) {
+    static func post(title: String, body: String) {
         guard available else {
             print("\(title): \(body)")
             return

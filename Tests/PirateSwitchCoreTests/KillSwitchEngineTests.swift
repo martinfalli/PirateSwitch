@@ -6,9 +6,9 @@ struct KillSwitchEngineTests {
     let vpnBinding = Binding(ipv4: "10.64.0.2", ipv6: Binding.blockedIPv6)
 
     private func snap(vpn: VPNStatus?, running: Bool, enabled: Bool = true, freeze: Bool = true,
-                      metered: Bool = false, sleeping: Bool = false) -> Snapshot {
+                      metered: Bool = false, sleeping: Bool = false, confirming: Bool = false) -> Snapshot {
         Snapshot(enabled: enabled, vpn: vpn, transmissionRunning: running, freezeWhileDown: freeze,
-                 meteredNetwork: metered, sleeping: sleeping)
+                 meteredNetwork: metered, sleeping: sleeping, confirmingCountry: confirming)
     }
 
     /// Engine with Transmission already running and bound to `vpn`.
@@ -211,6 +211,38 @@ struct KillSwitchEngineTests {
         // Assumed frozen at startup, and already being killed.
         #expect(engine.quitRequested() == [.quitTransmission(force: true)])
         #expect(engine.update(snap(vpn: vpn, running: false)) == [])
+    }
+
+    @Test func confirmingCountryFreezesQuietlyThenPausedCountryResumes() {
+        // Running unbound, as it does where the kill switch is paused.
+        let engine = KillSwitchEngine(storedBinding: .unrestricted, transmissionRunning: true)
+        _ = engine.update(snap(vpn: nil, running: true, enabled: false))
+        // Even with freezing off, and no notification.
+        #expect(engine.update(snap(vpn: nil, running: true, freeze: false, confirming: true))
+                == [.writeBinding(.blocked), .freezeTransmission])
+        // Still the paused country: resumed, no restart.
+        #expect(engine.update(snap(vpn: nil, running: true, enabled: false, freeze: false))
+                == [.resumeTransmission, .writeBinding(.unrestricted)])
+        #expect(engine.update(snap(vpn: nil, running: true, enabled: false, freeze: false)) == [])
+    }
+
+    @Test func confirmingCountryWaitsThenActiveCountryRebinds() {
+        let engine = KillSwitchEngine(storedBinding: .unrestricted, transmissionRunning: true)
+        _ = engine.update(snap(vpn: vpn, running: true, enabled: false))
+        // Not restarted while the country is unconfirmed.
+        #expect(engine.update(snap(vpn: vpn, running: true, confirming: true))
+                == [.writeBinding(vpnBinding), .freezeTransmission])
+        // Arrived where the kill switch is on: unbound, so killed and reopened bound.
+        #expect(engine.update(snap(vpn: vpn, running: true))
+                == [.notify(.rebinding(ipv4: "10.64.0.2")), .quitTransmission(force: true)])
+        #expect(engine.update(snap(vpn: vpn, running: false)) == [.launchTransmission])
+    }
+
+    @Test func relaunchWaitsWhileConfirmingCountry() {
+        let engine = KillSwitchEngine(storedBinding: .unrestricted, transmissionRunning: true)
+        _ = engine.update(snap(vpn: vpn, running: true))
+        #expect(engine.update(snap(vpn: vpn, running: false, confirming: true)) == [])
+        #expect(engine.update(snap(vpn: vpn, running: false)) == [.launchTransmission])
     }
 
     @Test func ipv6IsAlwaysBlocked() {

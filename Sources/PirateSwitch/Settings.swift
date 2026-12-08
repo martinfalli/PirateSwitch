@@ -41,6 +41,12 @@ struct Settings {
         nonmutating set { defaults.set(newValue, forKey: "keepAwake") }
     }
 
+    /// Country codes (e.g. "DE") where the kill switch is on; empty means everywhere.
+    var activeCountries: Set<String> {
+        get { Set(defaults.stringArray(forKey: "activeCountries") ?? []) }
+        nonmutating set { defaults.set(newValue.sorted(), forKey: "activeCountries") }
+    }
+
     var menuBarIcon: MenuBarIconStyle {
         get { defaults.string(forKey: "menuBarIcon").flatMap(MenuBarIconStyle.init(rawValue:)) ?? .flagWithPole }
         nonmutating set { defaults.set(newValue.rawValue, forKey: "menuBarIcon") }

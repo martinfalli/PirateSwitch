@@ -35,6 +35,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Connections outside the VPN already notified about, while Transmission runs.
     private var reportedOutsideVPN: Set<String> = []
 
+    private let countryLookup = CountryLookup(
+        zoneTab: (try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8)) ?? "")
+    private var timeZone: String?
+    /// Where the Mac is, from its time zone; nil if unknown.
+    private var country: String?
+    /// Until when (on the uptime clock) the time zone might still be from
+    /// before a trip: after starting, around sleep, until it changes.
+    private var countryUnconfirmedUntil: UInt64?
+    /// Whether the kill switch applies where the Mac is, by country alone.
+    private var countryApplies: Bool?
+    /// The kill switch is on and applies here, or might (country unconfirmed).
+    private var protecting = true
+
     private var iconCache: [String: NSImage] = [:]
 
     // MARK: - Lifecycle
@@ -45,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Notifier.requestAuthorization()
         enableLaunchAtLoginOnFirstRun()
         eventLog.add("PirateSwitch started")
+        holdUntilCountryConfirmed()
 
         menu.delegate = self
         menu.autoenablesItems = false
@@ -106,13 +120,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func willSleep(_ notification: Notification) {
         sleptAt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         eventLog.add("Mac went to sleep")
+        holdUntilCountryConfirmed()
         refresh()
     }
 
     @objc private func didWake(_ notification: Notification) {
         sleptAt = nil
         eventLog.add("Mac woke up")
+        holdUntilCountryConfirmed()
         refresh()
+    }
+
+    /// The Mac may have travelled: its time zone can still be the old country's
+    /// for a while. Only matters where the kill switch is paused by country.
+    private func holdUntilCountryConfirmed() {
+        countryUnconfirmedUntil = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 60_000_000_000
+    }
+
+    /// Reads the time zone each time: TimeZone caches it.
+    private func updateCountry() {
+        let link = try? FileManager.default.destinationOfSymbolicLink(atPath: "/etc/localtime")
+        let current = link.flatMap(CountryLookup.timeZoneIdentifier(fromLocaltimeLink:)) ?? TimeZone.current.identifier
+        // macOS just set it from where the Mac is: that settles the country.
+        if let timeZone, current != timeZone { countryUnconfirmedUntil = nil }
+        timeZone = current
+        country = countryLookup.country(forTimeZone: current)
+        if let until = countryUnconfirmedUntil, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= until {
+            countryUnconfirmedUntil = nil
+        }
+
+        let applies = CountryLookup.killSwitchApplies(in: country, activeCountries: settings.activeCountries)
+        if let countryApplies, applies != countryApplies, settings.enabled {
+            let (title, body) = applies
+                ? ("In \(countryName): kill switch on", "Transmission only uses the VPN again.")
+                : ("In \(countryName): kill switch paused", "Transmission uses your normal connection here.")
+            Notifier.post(title: title, body: body)
+            eventLog.add(title)
+        }
+        countryApplies = applies
+    }
+
+    private var countryName: String {
+        country.flatMap { Locale.current.localizedString(forRegionCode: $0) } ?? "this country"
     }
 
     @objc private func tick(_ sender: Any?) {
@@ -137,18 +186,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             eventLog.add(vpn.map { "VPN connected (\($0.interface), \($0.ipv4))" } ?? "VPN disconnected")
         }
 
+        updateCountry()
+        let confirmingCountry = countryApplies == false && countryUnconfirmedUntil != nil
+        protecting = settings.enabled && (countryApplies != false || confirmingCountry)
+
         let transmissionRunning = Transmission.isRunning
-        let snapshot = Snapshot(enabled: settings.enabled,
+        let snapshot = Snapshot(enabled: protecting,
                                 vpn: vpn,
                                 transmissionRunning: transmissionRunning,
                                 freezeWhileDown: settings.freezeWhileDown,
                                 meteredNetwork: settings.freezeOnMeteredNetwork && onMeteredNetwork,
-                                sleeping: sleptAt != nil)
+                                sleeping: sleptAt != nil,
+                                confirmingCountry: confirmingCountry)
         perform(engine.update(snapshot))
         checkBinding(transmissionRunning: transmissionRunning)
-        // So downloads keep going while you're away from the Mac.
-        keepAwake.isOn = settings.enabled && settings.keepAwake && vpn != nil
-            && transmissionRunning && !engine.frozen
+        // So downloads keep going while you're away from the Mac. With the
+        // kill switch on, Transmission can only download over the VPN.
+        keepAwake.isOn = settings.keepAwake && transmissionRunning && !engine.frozen
+            && (vpn != nil || !protecting)
         updateIcon()
     }
 
@@ -172,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// VPN, and warns about any connection that doesn't.
     private func checkBinding(transmissionRunning: Bool) {
         if !transmissionRunning { reportedOutsideVPN = [] }
-        guard settings.enabled, let vpn, engine.isBound(to: vpn) else {
+        guard protecting, let vpn, engine.isBound(to: vpn) else {
             bindingCheck = nil
             return
         }
@@ -213,6 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let description: String
         if !settings.enabled {
             description = "Kill switch off"
+        } else if !protecting {
+            description = "Kill switch paused in \(countryName)"
         } else if vpn != nil {
             description = bindingCheck?.outsideVPN.isEmpty == false
                 ? "VPN connected, but Transmission has connections outside it" : "VPN connected"
@@ -226,12 +283,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if button.toolTip != toolTip { button.toolTip = toolTip }
         if button.accessibilityLabel() != description { button.setAccessibilityLabel(description) }
 
-        // Flag while protected, struck through while the VPN is down, greyed out when off.
-        let image = menuBarIcon(settings.menuBarIcon, slashed: settings.enabled && vpn == nil)
+        // Flag while protected, struck through while the VPN is down, greyed out when off or paused.
+        let image = menuBarIcon(settings.menuBarIcon, slashed: protecting && vpn == nil)
         if button.image !== image { button.image = image }
         if image == nil { button.title = "☠︎" }
-        if button.appearsDisabled == settings.enabled {
-            button.appearsDisabled = !settings.enabled
+        if button.appearsDisabled == protecting {
+            button.appearsDisabled = !protecting
         }
     }
 
@@ -247,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item("Kill Switch", #selector(toggleEnabled), checked: settings.enabled))
+        menu.addItem(countriesMenu())
         menu.addItem(item("Freeze Transmission While VPN Is Down", #selector(toggleFreeze),
                           checked: settings.freezeWhileDown))
         menu.addItem(item("Freeze Transmission on Hotspot or Low Data Mode", #selector(toggleFreezeOnMeteredNetwork),
@@ -295,9 +353,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var transmissionStatusText: String {
         guard Transmission.isInstalled else { return "Transmission: not installed" }
         guard Transmission.isRunning else { return "Transmission: not running" }
-        guard settings.enabled else {
-            if engine.runningBinding == .unrestricted { return "Transmission: running, kill switch off" }
-            return "Transmission: restarting without the VPN binding…"
+        guard protecting else {
+            guard engine.runningBinding == .unrestricted else { return "Transmission: restarting without the VPN binding…" }
+            return settings.enabled ? "Transmission: normal internet, kill switch paused in \(countryName)"
+                                    : "Transmission: running, kill switch off"
+        }
+        if countryApplies == false {
+            return "Transmission: frozen until macOS confirms you're in \(countryName)"
         }
         if engine.frozen && settings.freezeOnMeteredNetwork && onMeteredNetwork {
             return "Transmission: frozen on a hotspot or Low Data Mode network"
@@ -336,6 +398,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let parent = NSMenuItem(title: "Recent Events", action: nil, keyEquivalent: "")
         parent.submenu = submenu
+        return parent
+    }
+
+    /// Where the kill switch is on: everywhere, or only in the chosen countries.
+    /// Offers the ones chosen, where the Mac is, and the Mac's own region.
+    private func countriesMenu() -> NSMenuItem {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let active = settings.activeCountries
+        submenu.addItem(item("Everywhere", #selector(selectEverywhere), checked: active.isEmpty))
+        submenu.addItem(.separator())
+
+        var codes = active
+        if let country { codes.insert(country) }
+        if let region = Locale.current.region?.identifier, region.count == 2 { codes.insert(region) }
+        let rows = codes.map { ($0, Locale.current.localizedString(forRegionCode: $0) ?? $0) }
+            .sorted { $0.1 < $1.1 }
+        for (code, name) in rows {
+            let row = item(code == country ? "\(name) (you're here)" : name, #selector(toggleCountry(_:)),
+                           checked: active.contains(code))
+            row.representedObject = code
+            submenu.addItem(row)
+        }
+
+        let parent = NSMenuItem(title: "Kill Switch Active In", action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        parent.isEnabled = settings.enabled
         return parent
     }
 
@@ -399,6 +488,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleEnabled() {
         settings.enabled = !settings.enabled
+        refresh()
+    }
+
+    @objc private func selectEverywhere() {
+        settings.activeCountries = []
+        countryApplies = nil // the change is the user's, so no notification
+        refresh()
+    }
+
+    /// A deliberate choice of where you are, so it takes effect right away.
+    @objc private func toggleCountry(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String else { return }
+        var active = settings.activeCountries
+        if active.remove(code) == nil { active.insert(code) }
+        settings.activeCountries = active
+        countryUnconfirmedUntil = nil
+        countryApplies = nil // the change is the user's, so no notification
         refresh()
     }
 

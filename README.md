@@ -25,7 +25,11 @@ In the first two cases the restart only happens with the VPN up, and the old Tra
 
 **Hotspot.** On a Personal Hotspot or a network in Low Data Mode, Transmission is frozen so it doesn't use up mobile data, and resumed once you're on another network. Turn this off under **Freeze Transmission on Hotspot or Low Data Mode**.
 
-**Keep awake.** While Transmission is open and connected through the VPN, the Mac doesn't go to sleep on its own, like with Amphetamine or `caffeinate -i`, so downloads keep going while you're away. The display still turns off, and closing the lid or choosing **Sleep** still puts the Mac to sleep. Turn it off under **Keep Mac Awake While Downloading**.
+**Countries.** Under **Kill Switch Active In** you can limit the kill switch to some countries, say Germany. Everywhere else it's paused, and Transmission uses your normal connection (it's restarted without the binding, like turning **Kill Switch** off). The country comes from the Mac's time zone, so it needs **Set time zone automatically** on in **System Settings → General → Date & Time**, and no location permission. A time zone that doesn't belong to one country counts as a country where the kill switch is on.
+
+The time zone can still be the old country's for a moment after you arrive somewhere. So where the kill switch is paused, Transmission is frozen as the Mac goes to sleep, and after it wakes or PirateSwitch starts, for up to a minute until macOS confirms the country. If the time zone changes in that minute, the new country takes effect right away.
+
+**Keep awake.** While Transmission is open and connected through the VPN (or anywhere, while the kill switch is off or paused), the Mac doesn't go to sleep on its own, like with Amphetamine or `caffeinate -i`, so downloads keep going while you're away. The display still turns off, and closing the lid or choosing **Sleep** still puts the Mac to sleep. Turn it off under **Keep Mac Awake While Downloading**.
 
 The VPN is detected automatically as the tunnel interface (`utun`, `ipsec`, `ppp`, `tun`, `wg`…) that currently carries your internet traffic. If that guesses wrong, pick the interface under **VPN Interface** in the menu.
 
@@ -33,7 +37,7 @@ The VPN is detected automatically as the tunnel interface (`utun`, `ipsec`, `ppp
 | --- | --- |
 | Pirate flag | VPN connected, Transmission bound to it |
 | Pirate flag, struck through | VPN down, Transmission cut off |
-| Pirate flag, greyed out | Kill switch turned off |
+| Pirate flag, greyed out | Kill switch turned off, or paused in this country |
 
 Under **Menu Bar Icon** you can switch between the flag with its pole and the flag alone.
 

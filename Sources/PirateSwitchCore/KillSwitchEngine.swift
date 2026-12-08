@@ -50,15 +50,22 @@ public struct Snapshot: Equatable {
     /// frozen so that after waking it can't do anything until the VPN is
     /// confirmed to be back.
     public var sleeping: Bool
+    /// The kill switch is only on in some countries, and the time zone says
+    /// this isn't one of them, but that isn't confirmed yet: the Mac is going
+    /// to sleep, just woke up or just started, and may have travelled.
+    /// Transmission is frozen quietly, whatever the freeze setting, and
+    /// nothing is restarted until it's settled.
+    public var confirmingCountry: Bool
 
     public init(enabled: Bool, vpn: VPNStatus?, transmissionRunning: Bool, freezeWhileDown: Bool,
-                meteredNetwork: Bool = false, sleeping: Bool = false) {
+                meteredNetwork: Bool = false, sleeping: Bool = false, confirmingCountry: Bool = false) {
         self.enabled = enabled
         self.vpn = vpn
         self.transmissionRunning = transmissionRunning
         self.freezeWhileDown = freezeWhileDown
         self.meteredNetwork = meteredNetwork
         self.sleeping = sleeping
+        self.confirmingCountry = confirmingCountry
     }
 }
 
@@ -163,15 +170,17 @@ public final class KillSwitchEngine {
 
         guard snapshot.transmissionRunning else {
             // Not while it would only be frozen right away.
-            if relaunchPending && snapshot.vpn != nil && !snapshot.sleeping && !snapshot.meteredNetwork {
+            if relaunchPending && snapshot.vpn != nil && !snapshot.sleeping && !snapshot.meteredNetwork
+                && !snapshot.confirmingCountry {
                 relaunchPending = false
                 actions.append(.launchTransmission)
             }
             return actions
         }
 
-        if snapshot.sleeping && snapshot.freezeWhileDown {
-            // Quietly: after waking it's resumed if the VPN is still there.
+        if snapshot.sleeping && snapshot.freezeWhileDown || snapshot.confirmingCountry {
+            // Quietly: after waking it's resumed if the VPN is still there,
+            // or once the country is confirmed.
             freeze(nil, &actions)
             return actions
         }
