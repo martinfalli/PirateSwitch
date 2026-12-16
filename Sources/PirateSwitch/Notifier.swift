@@ -42,7 +42,7 @@ enum Notifier {
         case .rebinding(let ip):
             return ("Restarting Transmission to bind it to \(ip)", "It only reads its VPN binding when it starts.")
         case .unbinding:
-            return ("Kill switch off: restarting Transmission", "So it can use the internet without the VPN.")
+            return ("Restarting Transmission without the VPN binding", "So it can use your normal internet connection.")
         }
     }
 

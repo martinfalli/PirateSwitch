@@ -47,6 +47,13 @@ struct Settings {
         nonmutating set { defaults.set(newValue.sorted(), forKey: "activeCountries") }
     }
 
+    /// Network (by router) → the country confirmed there, so coming back to
+    /// one doesn't need to wait for the time zone.
+    var knownNetworks: [String: String] {
+        get { defaults.dictionary(forKey: "knownNetworks") as? [String: String] ?? [:] }
+        nonmutating set { defaults.set(newValue, forKey: "knownNetworks") }
+    }
+
     var menuBarIcon: MenuBarIconStyle {
         get { defaults.string(forKey: "menuBarIcon").flatMap(MenuBarIconStyle.init(rawValue:)) ?? .flagWithPole }
         nonmutating set { defaults.set(newValue.rawValue, forKey: "menuBarIcon") }

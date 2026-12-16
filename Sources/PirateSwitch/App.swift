@@ -31,18 +31,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sleptAt: UInt64?
     private var pathIsMetered = false
     private var physicalPathIsMetered = false
+    /// Whether the network macOS reports is where the Mac is now. Not from
+    /// sleep until it reconnects after waking: until then it can still be the
+    /// network from before, though the Mac may be somewhere else.
+    private var networkIsCurrent = true
     private var bindingCheck: BindingCheck?
     /// Connections outside the VPN already notified about, while Transmission runs.
     private var reportedOutsideVPN: Set<String> = []
 
     private let countryLookup = CountryLookup(
         zoneTab: (try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8)) ?? "")
-    private var timeZone: String?
     /// Where the Mac is, from its time zone; nil if unknown.
     private var country: String?
-    /// Until when (on the uptime clock) the time zone might still be from
-    /// before a trip: after starting, around sleep, until it changes.
-    private var countryUnconfirmedUntil: UInt64?
+    /// Whether the time zone might still be from before a trip.
+    private lazy var countryConfirmation = CountryConfirmation(knownNetworks: settings.knownNetworks)
     /// Whether the kill switch applies where the Mac is, by country alone.
     private var countryApplies: Bool?
     /// The kill switch is on and applies here, or might (country unconfirmed).
@@ -69,9 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // finished launching, so Transmission is caught early.
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let metered = path.isExpensive || path.isConstrained
+            let connected = path.status == .satisfied
             DispatchQueue.main.async {
                 self?.pathIsMetered = metered
-                self?.refresh()
+                self?.networkChanged(connected: connected)
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "PirateSwitch.path"))
@@ -81,9 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.other])
             monitor.pathUpdateHandler = { [weak self] path in
                 let metered = path.isExpensive || path.isConstrained
+                let connected = path.status == .satisfied
                 DispatchQueue.main.async {
                     self?.physicalPathIsMetered = metered
-                    self?.refresh()
+                    self?.networkChanged(connected: connected)
                 }
             }
             monitor.start(queue: DispatchQueue(label: "PirateSwitch.physicalPath"))
@@ -117,8 +121,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         perform(engine.terminate(poweringOff: true))
     }
 
+    private func networkChanged(connected: Bool) {
+        if connected && sleptAt == nil { networkIsCurrent = true }
+        refresh()
+    }
+
     @objc private func willSleep(_ notification: Notification) {
         sleptAt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        networkIsCurrent = false
         eventLog.add("Mac went to sleep")
         holdUntilCountryConfirmed()
         refresh()
@@ -134,20 +144,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The Mac may have travelled: its time zone can still be the old country's
     /// for a while. Only matters where the kill switch is paused by country.
     private func holdUntilCountryConfirmed() {
-        countryUnconfirmedUntil = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 60_000_000_000
+        countryConfirmation.hold(now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
     }
 
     /// Reads the time zone each time: TimeZone caches it.
     private func updateCountry() {
         let link = try? FileManager.default.destinationOfSymbolicLink(atPath: "/etc/localtime")
         let current = link.flatMap(CountryLookup.timeZoneIdentifier(fromLocaltimeLink:)) ?? TimeZone.current.identifier
-        // macOS just set it from where the Mac is: that settles the country.
-        if let timeZone, current != timeZone { countryUnconfirmedUntil = nil }
-        timeZone = current
         country = countryLookup.country(forTimeZone: current)
-        if let until = countryUnconfirmedUntil, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= until {
-            countryUnconfirmedUntil = nil
+        // A hotspot goes wherever you go, so it says nothing about the country.
+        let network = networkIsCurrent && !onMeteredNetwork ? SystemNetwork.networkSignature() : nil
+        if countryConfirmation.update(timeZone: current, country: country, network: network,
+                                      now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) {
+            settings.knownNetworks = countryConfirmation.knownNetworks
         }
+        // Woke up without reconnecting: the minute is up, so go by it again.
+        if countryConfirmation.confirmed && sleptAt == nil { networkIsCurrent = true }
 
         let applies = CountryLookup.killSwitchApplies(in: country, activeCountries: settings.activeCountries)
         if let countryApplies, applies != countryApplies, settings.enabled {
@@ -187,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         updateCountry()
-        let confirmingCountry = countryApplies == false && countryUnconfirmedUntil != nil
+        let confirmingCountry = countryApplies == false && !countryConfirmation.confirmed
         protecting = settings.enabled && (countryApplies != false || confirmingCountry)
 
         let transmissionRunning = Transmission.isRunning
@@ -359,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                     : "Transmission: running, kill switch off"
         }
         if countryApplies == false {
-            return "Transmission: frozen until macOS confirms you're in \(countryName)"
+            return "Transmission: frozen for up to a minute, in case you've left \(countryName)"
         }
         if engine.frozen && settings.freezeOnMeteredNetwork && onMeteredNetwork {
             return "Transmission: frozen on a hotspot or Low Data Mode network"
@@ -519,7 +531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var active = settings.activeCountries
         if active.remove(code) == nil { active.insert(code) }
         settings.activeCountries = active
-        countryUnconfirmedUntil = nil
+        countryConfirmation.confirm()
         countryApplies = nil // the change is the user's, so no notification
         refresh()
     }

@@ -1,4 +1,5 @@
 import Darwin
+import SystemConfiguration
 import PirateSwitchCore
 
 /// Reads the live network state from the kernel.
@@ -66,6 +67,26 @@ enum SystemNetwork {
         var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
         guard inet_ntop(AF_INET, &src.sin_addr, &buffer, socklen_t(buffer.count)) != nil else { return nil }
         return String(cString: buffer)
+    }
+
+    /// Identifies the local network the Mac is on, VPN or not, by its router's
+    /// IP and hardware address: macOS's own NetworkSignature, e.g.
+    /// "IPv4.Router=192.168.1.1;IPv4.RouterHardwareAddress=…". nil when not on one.
+    static func networkSignature() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "PirateSwitch" as CFString, nil, nil),
+              let keys = SCDynamicStoreCopyKeyList(store, "State:/Network/Service/[^/]+/IPv4" as CFString)
+                as? [String]
+        else { return nil }
+        let signatures = keys.compactMap { key -> String? in
+            guard let state = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
+                  let interface = state["InterfaceName"] as? String,
+                  !NetworkInterface(name: interface, isUp: true).isTunnel,
+                  let signature = state["NetworkSignature"] as? String,
+                  signature.contains("RouterHardwareAddress=")
+            else { return nil }
+            return signature
+        }
+        return signatures.sorted().first
     }
 
     /// The TCP and UDP sockets a process has open, like `lsof -i -p <pid>`.
