@@ -21,6 +21,11 @@ public struct CountryLookup {
         countries[identifier]
     }
 
+    /// Every country that has a time zone of its own.
+    public var countryCodes: Set<String> {
+        Set(countries.values)
+    }
+
     /// "/var/db/timezone/zoneinfo/Europe/Sofia" → "Europe/Sofia", from where
     /// /etc/localtime points. Read directly rather than through TimeZone,
     /// which caches the system time zone.

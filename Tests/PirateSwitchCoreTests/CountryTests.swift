@@ -14,6 +14,7 @@ struct CountryTests {
         #expect(lookup.country(forTimeZone: "Europe/Busingen") == "DE")
         #expect(lookup.country(forTimeZone: "Europe/Sofia") == "BG")
         #expect(lookup.country(forTimeZone: "UTC") == nil)
+        #expect(lookup.countryCodes == ["BG", "DE"])
     }
 
     @Test func timeZoneFromLocaltimeLink() {

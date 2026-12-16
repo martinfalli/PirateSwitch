@@ -402,7 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Where the kill switch is on: everywhere, or only in the chosen countries.
-    /// Offers the ones chosen, where the Mac is, and the Mac's own region.
+    /// Lists the ones chosen and where the Mac is, with every other country
+    /// under Other Countries.
     private func countriesMenu() -> NSMenuItem {
         let submenu = NSMenu()
         submenu.autoenablesItems = false
@@ -412,20 +413,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         var codes = active
         if let country { codes.insert(country) }
-        if let region = Locale.current.region?.identifier, region.count == 2 { codes.insert(region) }
-        let rows = codes.map { ($0, Locale.current.localizedString(forRegionCode: $0) ?? $0) }
-            .sorted { $0.1 < $1.1 }
-        for (code, name) in rows {
-            let row = item(code == country ? "\(name) (you're here)" : name, #selector(toggleCountry(_:)),
-                           checked: active.contains(code))
-            row.representedObject = code
-            submenu.addItem(row)
+        for row in countryRows(codes, active: active) { submenu.addItem(row) }
+
+        let others = countryLookup.countryCodes.subtracting(codes)
+        if !others.isEmpty {
+            submenu.addItem(.separator())
+            let othersMenu = NSMenu()
+            othersMenu.autoenablesItems = false
+            for row in countryRows(others, active: active) { othersMenu.addItem(row) }
+            let othersItem = NSMenuItem(title: "Other Countries", action: nil, keyEquivalent: "")
+            othersItem.submenu = othersMenu
+            submenu.addItem(othersItem)
         }
 
         let parent = NSMenuItem(title: "Kill Switch Active In", action: nil, keyEquivalent: "")
         parent.submenu = submenu
         parent.isEnabled = settings.enabled
         return parent
+    }
+
+    /// One checkable row per country, sorted by name.
+    private func countryRows(_ codes: Set<String>, active: Set<String>) -> [NSMenuItem] {
+        codes.map { ($0, Locale.current.localizedString(forRegionCode: $0) ?? $0) }
+            .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+            .map { code, name in
+                let row = item(code == country ? "\(name) (you're here)" : name, #selector(toggleCountry(_:)),
+                               checked: active.contains(code))
+                row.representedObject = code
+                return row
+            }
     }
 
     private func interfaceMenu() -> NSMenuItem {
