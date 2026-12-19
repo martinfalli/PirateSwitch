@@ -23,7 +23,7 @@ IPv6 is bound to an address that never exists, so Transmission can't use IPv6 at
 
 In the first two cases the restart only happens with the VPN up, and the old Transmission can't reach anything in the meantime.
 
-**Hotspot.** On a Personal Hotspot or a network in Low Data Mode, Transmission is frozen so it doesn't use up mobile data, and resumed once you're on another network. Turn this off under **Freeze Transmission on Hotspot or Low Data Mode**.
+**Hotspot.** On a Personal Hotspot or a network in Low Data Mode, Transmission is frozen so it doesn't use up mobile data, and resumed once you're on another network. This also works while the kill switch is turned off or paused in a country. Turn this off under **Freeze Transmission on Hotspot or Low Data Mode**.
 
 **Countries.** Under **Kill Switch Active In** you can limit the kill switch to some countries, say Germany. The menu lists the countries you chose and the one you're in, and **Other Countries** has the rest. Everywhere else it's paused, and Transmission uses your normal connection (it's restarted without the binding, like turning **Kill Switch** off). The country comes from the Mac's time zone, so it needs **Set time zone automatically** on in **System Settings → General → Date & Time**, and no location permission. A time zone that doesn't belong to one country counts as a country where the kill switch is on.
 
@@ -45,8 +45,8 @@ Under **Menu Bar Icon** you can switch between the flag with its pole and the fl
 
 Notes:
 - **Quit PirateSwitch** asks twice, so it doesn't happen by accident. In both dialogs, Return keeps it running.
-- Quitting PirateSwitch unfreezes Transmission if it's bound: it still only works over the same VPN address. A frozen Transmission that isn't bound is quit instead, since nothing else would keep it off the internet. Turn **Kill Switch** off to give Transmission normal internet again.
-- On logout/shutdown a frozen Transmission is killed rather than resumed, so it can't contact anything outside the VPN on its way out.
+- Quitting PirateSwitch unfreezes Transmission if it's bound: it still only works over the same VPN address. With the kill switch on, a frozen Transmission that isn't bound is quit instead, since nothing else would keep it off the internet. Turn **Kill Switch** off to give Transmission normal internet again.
+- On logout/shutdown, with the kill switch on, a frozen Transmission is killed rather than resumed, so it can't contact anything outside the VPN on its way out.
 - **Quit Transmission** in the menu quits it as its own Quit would, and it isn't reopened, even if it was being restarted. A frozen Transmission is killed instead, for the same reason as above.
 
 ## Install

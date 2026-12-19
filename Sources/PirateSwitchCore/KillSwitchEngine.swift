@@ -114,6 +114,9 @@ public final class KillSwitchEngine {
     private var notifiedFreeze: FreezeReason?
     private var quitIssued = false
     private var relaunchPending = false
+    /// As of the last update. Off, Transmission is only ever frozen on a
+    /// hotspot, never to keep it off the internet.
+    private var killSwitchOn = true
 
     public init(storedBinding: Binding, transmissionRunning: Bool) {
         self.storedBinding = storedBinding
@@ -130,6 +133,7 @@ public final class KillSwitchEngine {
 
     public func update(_ snapshot: Snapshot) -> [Action] {
         var actions: [Action] = []
+        killSwitchOn = snapshot.enabled
 
         // Track Transmission's lifecycle. A fresh instance read whatever is stored
         // right now, before any write below.
@@ -143,21 +147,29 @@ public final class KillSwitchEngine {
         }
 
         guard snapshot.enabled else {
-            resume(&actions)
+            // Mobile data is used up just the same without the kill switch.
+            let freezeHere = snapshot.transmissionRunning && snapshot.meteredNetwork
+            let notified = notifiedFreeze
+            if !freezeHere { resume(&actions) }
             if storedBinding != .unrestricted {
                 storedBinding = .unrestricted
                 actions.append(.writeBinding(.unrestricted))
             }
             if !snapshot.transmissionRunning {
-                if relaunchPending {
+                if relaunchPending && !snapshot.meteredNetwork {
                     relaunchPending = false
                     actions.append(.launchTransmission)
                 }
+            } else if freezeHere {
+                // Restarts wait too: it would only be frozen again.
+                freeze(.meteredNetwork, &actions)
             } else if runningBinding != .unrestricted && !quitIssued {
                 // It keeps the binding it read at launch, so it would stay cut
                 // off. Restart it so it picks up normal internet.
                 actions.append(.notify(.unbinding))
                 quit(force: false, &actions)
+            } else if notified == .meteredNetwork {
+                actions.append(.notify(.resumedOffMeteredNetwork))
             }
             return actions
         }
@@ -238,6 +250,11 @@ public final class KillSwitchEngine {
     /// Transmission. `poweringOff`: logout or shutdown is under way.
     public func terminate(poweringOff: Bool) -> [Action] {
         guard frozen else { return [] }
+        if !killSwitchOn {
+            var actions: [Action] = []
+            resume(&actions)
+            return actions
+        }
         // Bound, it can still only use the VPN address. Not on logout/shutdown:
         // frozen it can't answer the quit request, and resumed it would look up
         // tracker names outside the VPN on its way out.

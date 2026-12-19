@@ -366,6 +366,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard Transmission.isInstalled else { return "Transmission: not installed" }
         guard Transmission.isRunning else { return "Transmission: not running" }
         guard protecting else {
+            if engine.frozen && settings.freezeOnMeteredNetwork && onMeteredNetwork {
+                return "Transmission: frozen on a hotspot or Low Data Mode network"
+            }
             guard engine.runningBinding == .unrestricted else { return "Transmission: restarting without the VPN binding…" }
             return settings.enabled ? "Transmission: normal internet, kill switch paused in \(countryName)"
                                     : "Transmission: running, kill switch off"

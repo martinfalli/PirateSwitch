@@ -180,6 +180,36 @@ struct KillSwitchEngineTests {
                 == [.notify(.rebinding(ipv4: "10.64.0.2")), .quitTransmission(force: true)])
     }
 
+    @Test func meteredNetworkFreezesWithKillSwitchOff() {
+        let engine = KillSwitchEngine(storedBinding: .unrestricted, transmissionRunning: true)
+        #expect(engine.update(snap(vpn: nil, running: true, enabled: false)) == [.resumeTransmission])
+        #expect(engine.update(snap(vpn: nil, running: true, enabled: false, metered: true))
+                == [.freezeTransmission, .notify(.frozenOnMeteredNetwork)])
+        #expect(engine.update(snap(vpn: nil, running: true, enabled: false, metered: true)) == [.freezeTransmission])
+        #expect(engine.update(snap(vpn: nil, running: true, enabled: false))
+                == [.resumeTransmission, .notify(.resumedOffMeteredNetwork)])
+    }
+
+    @Test func meteredNetworkPostponesRestartWithoutBinding() {
+        let engine = boundEngine()
+        #expect(engine.update(snap(vpn: vpn, running: true, enabled: false, metered: true))
+                == [.writeBinding(.unrestricted), .freezeTransmission, .notify(.frozenOnMeteredNetwork)])
+        // Off the hotspot it's restarted, which says enough.
+        #expect(engine.update(snap(vpn: vpn, running: true, enabled: false))
+                == [.resumeTransmission, .notify(.unbinding), .quitTransmission(force: false)])
+        #expect(engine.update(snap(vpn: vpn, running: false, enabled: false, metered: true)) == [])
+        #expect(engine.update(snap(vpn: vpn, running: false, enabled: false)) == [.launchTransmission])
+    }
+
+    @Test func quittingResumesHotspotFreezeWithKillSwitchOff() {
+        // Nothing needs keeping off the internet, so it isn't killed.
+        let engine = KillSwitchEngine(storedBinding: .unrestricted, transmissionRunning: true)
+        _ = engine.update(snap(vpn: nil, running: true, enabled: false, metered: true))
+        #expect(engine.terminate(poweringOff: false) == [.resumeTransmission])
+        _ = engine.update(snap(vpn: nil, running: true, enabled: false, metered: true))
+        #expect(engine.terminate(poweringOff: true) == [.resumeTransmission])
+    }
+
     @Test func relaunchWaitsUntilItWouldNotBeFrozen() {
         let engine = KillSwitchEngine(storedBinding: .unrestricted, transmissionRunning: true)
         _ = engine.update(snap(vpn: vpn, running: true))
